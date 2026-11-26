@@ -29,188 +29,18 @@ jobs:
 
           sudo docker compose up -d
 
-      - name: Install Google Chrome & Bot Dependencies in Webtop
+      - name: Install Google Chrome in Webtop
         run: |
           sleep 20
           docker exec debian_gui bash -lc 'sudo apt update && sudo apt install -y wget && sudo apt purge --auto-remove -y chromium chromium-browser && rm -rf ~/.config/chromium ~/.cache/chromium && wget https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb && sudo apt install -y ./google-chrome-stable_current_amd64.deb && rm -rf google-chrome-stable_current_amd64.deb && sudo apt install -f -y'
           docker exec debian_gui bash -lc 'sudo sed -i "s|^Exec=.*|Exec=/usr/bin/google-chrome-stable --no-sandbox --disable-setuid-sandbox --disable-dev-shm-usage %U|g" /usr/share/applications/google-chrome.desktop'
-          docker exec -u 1000 debian_gui bash -lc 'cd /config && wget https://github.com/lm90111ablss/2/releases/download/1/watch1.tar.gz && tar xf watch1.tar.gz && rm -rf watch1.tar.gz && sudo apt update && sudo apt install -y xdotool python3-pynput wmctrl xclip scrot tesseract-ocr python3-pil python3-pytesseract && wget https://github.com/lm90111ablss/2/releases/download/1/syncall.py'
-
-      - name: Create Auto VBrowser Bot Script
-        run: |
-          docker exec -i -u 1000 debian_gui bash -lc 'cat << '\''EOF'\'' > /config/auto_vbrowser.py
-          import os
-          import time
-          import subprocess
-          from PIL import Image
-          import pytesseract
-
-          ENV = os.environ.copy()
-          ENV["DISPLAY"] = ":1"
-
-          TARGET_URL = "web-aq6.pages.dev"
-          EXPECTED_PROFILES = 25
-          MAX_WAIT_CHROME = 180
-
-          VBROWSER_BAR_X_RATIO = 0.50
-          VBROWSER_BAR_Y_RATIO = 0.16
-
-
-          def run_cmd(cmd, input_text=None):
-              return subprocess.run(
-                  cmd,
-                  input=input_text.encode("utf-8") if input_text else None,
-                  stdout=subprocess.PIPE,
-                  stderr=subprocess.PIPE,
-                  env=ENV,
-              )
-
-
-          def get_chrome_windows():
-              res = run_cmd(["wmctrl", "-lx"])
-              lines = res.stdout.decode("utf-8", errors="ignore").splitlines()
-              win_ids = []
-              for line in lines:
-                  if "google-chrome" in line.lower():
-                      parts = line.split()
-                      if parts:
-                          win_ids.append(parts[0])
-              return win_ids
-
-
-          def wait_for_profiles():
-              print(f"[INFO] Menunggu {EXPECTED_PROFILES} jendela Chrome terbuka...", flush=True)
-              start = time.time()
-              while time.time() - start < MAX_WAIT_CHROME:
-                  windows = get_chrome_windows()
-                  if len(windows) >= EXPECTED_PROFILES:
-                      print(f"[INFO] Terdeteksi {len(windows)} jendela Chrome siap diproses.", flush=True)
-                      return windows
-                  time.sleep(5)
-              windows = get_chrome_windows()
-              print(f"[WARN] Timeout menunggu 25 jendela. Memproses {len(windows)} jendela.", flush=True)
-              return windows
-
-
-          def focus_and_maximize(win_id):
-              run_cmd(["wmctrl", "-ia", win_id])
-              time.sleep(0.5)
-              run_cmd(["wmctrl", "-ir", win_id, "-b", "add,maximized_vert,maximized_horz"])
-              time.sleep(0.8)
-              run_cmd(["xdotool", "key", "Escape"])
-              time.sleep(0.4)
-
-
-          def find_and_click_text(target_phrase, timeout=15):
-              target_lower = target_phrase.lower()
-              start = time.time()
-              shot_path = "/tmp/webtop_screen.png"
-
-              while time.time() - start < timeout:
-                  run_cmd(["scrot", "-o", shot_path])
-                  if not os.path.exists(shot_path):
-                      time.sleep(1)
-                      continue
-
-                  img = Image.open(shot_path)
-                  data = pytesseract.image_to_data(img, output_type=pytesseract.Output.DICT)
-
-                  lines = {}
-                  for i, word in enumerate(data["text"]):
-                      word_clean = word.strip()
-                      if not word_clean:
-                          continue
-                      key = (data["block_num"][i], data["par_num"][i], data["line_num"][i])
-                      lines.setdefault(key, []).append({
-                          "text": word_clean,
-                          "left": data["left"][i],
-                          "top": data["top"][i],
-                          "width": data["width"][i],
-                          "height": data["height"][i],
-                      })
-
-                  for words in lines.values():
-                      full_line = " ".join(w["text"] for w in words).lower()
-                      if target_lower in full_line:
-                          x1 = min(w["left"] for w in words)
-                          y1 = min(w["top"] for w in words)
-                          x2 = max(w["left"] + w["width"] for w in words)
-                          y2 = max(w["top"] + w["height"] for w in words)
-                          cx = (x1 + x2) // 2
-                          cy = (y1 + y2) // 2
-
-                          run_cmd(["xdotool", "mousemove", str(cx), str(cy)])
-                          time.sleep(0.2)
-                          run_cmd(["xdotool", "click", "1"])
-                          print(f"  [OK] Klik '\''{target_phrase}'\'' di ({cx}, {cy})", flush=True)
-                          return True
-
-                  time.sleep(1.2)
-
-              print(f"  [FAIL] Teks '\''{target_phrase}'\'' tidak ditemukan.", flush=True)
-              return False
-
-
-          def get_screen_size():
-              img = Image.open("/tmp/webtop_screen.png")
-              return img.size
-
-
-          def paste_url_in_vbrowser(url):
-              clicked_bar = find_and_click_text("type a url", timeout=4)
-              if not clicked_bar:
-                  w, h = get_screen_size()
-                  bar_x = int(w * VBROWSER_BAR_X_RATIO)
-                  bar_y = int(h * VBROWSER_BAR_Y_RATIO)
-                  run_cmd(["xdotool", "mousemove", str(bar_x), str(bar_y)])
-                  time.sleep(0.2)
-                  run_cmd(["xdotool", "click", "1"])
-                  print(f"  [INFO] Klik address bar VBrowser di ({bar_x}, {bar_y})", flush=True)
-
-              time.sleep(0.5)
-              run_cmd(["xclip", "-selection", "clipboard"], input_text=url)
-              run_cmd(["xdotool", "key", "ctrl+a"])
-              time.sleep(0.2)
-              run_cmd(["xdotool", "key", "ctrl+v"])
-              time.sleep(0.4)
-              run_cmd(["xdotool", "key", "Return"])
-              print(f"  [OK] URL '\''{url}'\'' ditempel dan dijalankan.", flush=True)
-
-
-          def main():
-              windows = wait_for_profiles()
-              for idx, win_id in enumerate(windows, start=1):
-                  print(f"\n=== Memproses Jendela {idx}/{len(windows)} ({win_id}) ===", flush=True)
-                  focus_and_maximize(win_id)
-
-                  if not find_and_click_text("New Room", timeout=12):
-                      continue
-                  time.sleep(2.5)
-
-                  if not find_and_click_text("VBrowser", timeout=12):
-                      continue
-                  time.sleep(2.5)
-
-                  if not find_and_click_text("Continue with free", timeout=12):
-                      continue
-
-                  print("  [INFO] Menunggu VBrowser siap (8 detik)...", flush=True)
-                  time.sleep(8)
-
-                  paste_url_in_vbrowser(TARGET_URL)
-                  time.sleep(1.5)
-
-              print("\n[SELESAI] Semua profil selesai diproses.", flush=True)
-
-
-          if __name__ == "__main__":
-              main()
-          EOF'
+          docker exec -u 1000 debian_gui bash -lc 'cd /config && wget https://github.com/lm90111ablss/2/releases/download/1/watch1.tar.gz && tar xf watch1.tar.gz && rm -rf watch1.tar.gz && sudo apt update && sudo apt install -y xdotool python3-pynput && wget https://github.com/lm90111ablss/2/releases/download/1/syncall.py'
 
       - name: Launch Chrome Profiles (Default & 2-25)
         run: |
           sleep 10
           docker exec -d -u 1000 -e DISPLAY=:1 debian_gui bash -lc '
+            # 1. Buka profil utama ("Your Chrome" / Default) terlebih dahulu
             google-chrome-stable \
               --no-sandbox \
               --disable-setuid-sandbox \
@@ -219,8 +49,10 @@ jobs:
               --profile-directory="Default" \
               --propagate-iph-for-testing &
 
+            # Jeda agar profil utama selesai memuat sebelum membuka profil 2-25
             sleep 15
 
+            # 2. Jalankan loop untuk Profile 2 sampai 25
             for i in {2..25}; do
                 google-chrome-stable \
                 --no-sandbox \
@@ -232,10 +64,6 @@ jobs:
                 sleep 5
             done
           '
-
-      - name: Start Auto VBrowser Bot
-        run: |
-          docker exec -d -u 1000 -e DISPLAY=:1 debian_gui bash -lc 'python3 /config/auto_vbrowser.py > /config/bot.log 2>&1'
 
       - name: Install Cloudflared
         run: |
